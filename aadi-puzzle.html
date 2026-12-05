@@ -1,0 +1,559 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AADI PUZZLE — Polarity Lattice</title>
+  <style>
+    :root {
+      --bg: #060911;
+      --card: #0d1424;
+      --border: #1d2b48;
+      --text: #eef4ff;
+      --muted: #8fa5c8;
+      --pos: #00e5ff;
+      --neg: #ff4fd8;
+      --cap: #ffd166;
+      --gate: #38bdf8;
+      --pulse: #a78bfa;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: radial-gradient(circle at top, #121d36 0%, var(--bg) 72%);
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      gap: 12px;
+    }
+
+    .hud {
+      width: 100%;
+      max-width: 760px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 16px;
+    }
+
+    .title h1 {
+      font-size: 1.05rem;
+      letter-spacing: 1.4px;
+      color: var(--pos);
+    }
+
+    .title span {
+      font-size: 0.72rem;
+      color: var(--muted);
+    }
+
+    .metrics {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    .box {
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 0.8rem;
+    }
+
+    .stage {
+      position: relative;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px;
+      box-shadow: 0 20px 45px rgba(0, 0, 0, 0.55);
+    }
+
+    canvas {
+      display: block;
+      border-radius: 8px;
+      background: #05080f;
+    }
+
+    .modal {
+      position: absolute;
+      inset: 14px;
+      border-radius: 8px;
+      background: rgba(5, 8, 15, 0.9);
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      gap: 12px;
+      padding: 20px;
+    }
+
+    .modal.show { display: flex; }
+
+    .modal p {
+      color: var(--muted);
+      font-size: 0.86rem;
+      max-width: 420px;
+      line-height: 1.5;
+    }
+
+    .actions {
+      display: flex;
+      gap: 10px;
+      margin-top: 4px;
+    }
+
+    button {
+      background: #14223d;
+      color: var(--text);
+      border: 1px solid #2a4678;
+      border-radius: 8px;
+      padding: 8px 14px;
+      font-family: inherit;
+      font-size: 0.8rem;
+      cursor: pointer;
+    }
+
+    button:hover { border-color: var(--pos); }
+
+    button.primary {
+      background: var(--pos);
+      color: #031018;
+      border-color: var(--pos);
+      font-weight: 700;
+    }
+
+    .help {
+      width: 100%;
+      max-width: 760px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 14px;
+      font-size: 0.76rem;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px;
+    }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <div class="title">
+      <h1>AADI PUZZLE // POLARITY LATTICE</h1>
+      <span>Magnetic Charge, Capacitor Relay &amp; Pulse Logic</span>
+    </div>
+    <div class="metrics">
+      <div class="box">Sector: <strong id="m-lvl">1/3</strong></div>
+      <div class="box">Polarity: <strong id="m-pol">+</strong></div>
+      <div class="box">Caps: <strong id="m-cap">0/0</strong></div>
+      <div class="box">Moves: <strong id="m-mov">0</strong></div>
+      <div class="box">Score: <strong id="m-scr">0</strong></div>
+    </div>
+  </div>
+
+  <div class="stage">
+    <canvas id="board" width="576" height="384"></canvas>
+    <div id="modal" class="modal">
+      <h2 id="m-title">SECTOR CLEAR</h2>
+      <p id="m-desc">All relay capacitors charged and core route unlocked.</p>
+      <div class="actions">
+        <button id="btn-rst">Restart (R)</button>
+        <button id="btn-nxt" class="primary">Next Sector</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="help">
+    <span><b>WASD / Arrows</b>: Move &amp; Magnetic Pull/Push · <b>Space</b>: Flip Polarity (+/-)</span>
+    <span><b>Z</b>: Undo · <b>R</b>: Reset · <b>1-3</b>: Jump Sector</span>
+  </div>
+
+  <script>
+    /**
+     * Tile Legend:
+     * '#' = Wall
+     * '.' = Floor
+     * 'P' = Player Start
+     * '+' = Positive Flux Node (Pulls bot 1 step toward it when bot polarity is '+'; pushes 1 step away when '-')
+     * '-' = Negative Flux Node (Pulls bot 1 step toward it when bot polarity is '-'; pushes 1 step away when '+')
+     * 'K' = Relay Capacitor (Charge by stepping onto it when bot polarity is OPPOSITE to capacitor's needed sign)
+     * 'L' = Lock Gate (Opens once all Relay Capacitors in the sector are charged)
+     * 'T' = Pulse Tile (Solid on even moves, open void on odd moves)
+     * '~' = Void Pit
+     * 'G' = Goal Core (Reach after all Capacitors are charged)
+     */
+    const SECTORS = [
+      {
+        par: 22,
+        // 'K' at (6,1) needs '-' polarity to charge; 'K' at (6,5) needs '+' polarity to charge
+        caps: [
+          { x: 6, y: 1, needs: "-", charged: false },
+          { x: 6, y: 5, needs: "+", charged: false }
+        ],
+        grid: [
+          "############",
+          "#P..+...K..#",
+          "#.###.####.#",
+          "#...T..L..G#",
+          "#.###.####.#",
+          "#...-...K..#",
+          "############"
+        ]
+      },
+      {
+        par: 34,
+        caps: [
+          { x: 3, y: 1, needs: "+", charged: false },
+          { x: 9, y: 1, needs: "-", charged: false },
+          { x: 6, y: 5, needs: "+", charged: false }
+        ],
+        grid: [
+          "############",
+          "#P.K..T..K.#",
+          "#.###.##.###",
+          "#..+..L..-..#",
+          "#.###.##.###",
+          "#...T.K...G#",
+          "############"
+        ]
+      },
+      {
+        par: 46,
+        caps: [
+          { x: 2, y: 1, needs: "-", charged: false },
+          { x: 9, y: 1, needs: "+", charged: false },
+          { x: 2, y: 5, needs: "+", charged: false },
+          { x: 9, y: 5, needs: "-", charged: false }
+        ],
+        grid: [
+          "############",
+          "#P.K..T..K.#",
+          "##.##.##.##.",
+          "#..+..L..-..#",
+          "##.##.##.##.",
+          "#..K..T..K.G",
+          "############"
+        ]
+      }
+    ];
+
+    const SIZE = 48;
+    const canvas = document.getElementById("board");
+    const ctx = canvas.getContext("2d");
+
+    const mLvl = document.getElementById("m-lvl");
+    const mPol = document.getElementById("m-pol");
+    const mCap = document.getElementById("m-cap");
+    const mMov = document.getElementById("m-mov");
+    const mScr = document.getElementById("m-scr");
+    const modal = document.getElementById("modal");
+    const mTitle = document.getElementById("m-title");
+    const mDesc = document.getElementById("m-desc");
+    const btnRst = document.getElementById("btn-rst");
+    const btnNxt = document.getElementById("btn-nxt");
+
+    let sectorIdx = 0;
+    let score = 0;
+    let game = null;
+    let undoStack = [];
+    let won = false;
+
+    function cloneGame(g) {
+      return {
+        grid: g.grid.map(r => r.slice()),
+        player: { x: g.player.x, y: g.player.y },
+        polarity: g.polarity,
+        moves: g.moves,
+        caps: g.caps.map(c => ({ ...c }))
+      };
+    }
+
+    function loadSector(idx) {
+      sectorIdx = (idx + SECTORS.length) % SECTORS.length;
+      const sec = SECTORS[sectorIdx];
+      canvas.width = sec.grid[0].length * SIZE;
+      canvas.height = sec.grid.length * SIZE;
+
+      const grid = sec.grid.map(row => row.split(""));
+      let player = { x: 1, y: 1 };
+
+      for (let y = 0; y < grid.length; y++) {
+        for (let x = 0; x < grid[0].length; x++) {
+          if (grid[y][x] === "P") {
+            player = { x, y };
+            grid[y][x] = ".";
+          }
+        }
+      }
+
+      game = {
+        grid,
+        player,
+        polarity: "+",
+        moves: 0,
+        caps: sec.caps.map(c => ({ ...c }))
+      };
+
+      undoStack = [];
+      won = false;
+      modal.classList.remove("show");
+      syncHUD();
+      render();
+    }
+
+    function allCapsCharged() {
+      return game.caps.every(c => c.charged);
+    }
+
+    function isPassable(x, y, nextMoveCount) {
+      if (y < 0 || y >= game.grid.length || x < 0 || x >= game.grid[0].length) {
+        return false;
+      }
+      const ch = game.grid[y][x];
+      if (ch === "#" || ch === "~") return false;
+      if (ch === "T") {
+        // Solid on even moves, open pit on odd moves
+        return nextMoveCount % 2 === 0;
+      }
+      if (ch === "L") {
+        return allCapsCharged();
+      }
+      return true;
+    }
+
+    function applyMagneticEffect(moveCountAfterStep) {
+      // Check orthogonal neighbors for '+' or '-' flux nodes
+      const dirs = [
+        [1, 0], [-1, 0], [0, 1], [0, -1]
+      ];
+      for (const [dx, dy] of dirs) {
+        const fx = game.player.x + dx;
+        const fy = game.player.y + dy;
+        if (fy < 0 || fy >= game.grid.length || fx < 0 || fx >= game.grid[0].length) continue;
+        const node = game.grid[fy][fx];
+        if (node === "+" || node === "-") {
+          // Same sign pulls (+1 toward node), opposite sign pushes (-1 away from node)
+          const factor = node === game.polarity ? 1 : -1;
+          const tx = game.player.x + dx * factor;
+          const ty = game.player.y + dy * factor;
+          if (isPassable(tx, ty, moveCountAfterStep)) {
+            game.player.x = tx;
+            game.player.y = ty;
+            break;
+          }
+        }
+      }
+    }
+
+    function checkCapacitorAndGoal() {
+      for (const c of game.caps) {
+        if (!c.charged && c.x === game.player.x && c.y === game.player.y) {
+          if (game.polarity === c.needs) {
+            c.charged = true;
+            score += 200;
+          }
+        }
+      }
+
+      const tile = game.grid[game.player.y][game.player.x];
+      if (tile === "G" && allCapsCharged()) {
+        won = true;
+        const par = SECTORS[sectorIdx].par;
+        const bonus = Math.max(120, (par - game.moves) * 20 + 250);
+        score += bonus;
+        syncHUD();
+        render();
+        const isLast = sectorIdx === SECTORS.length - 1;
+        mTitle.textContent = isLast ? "AADI PUZZLE MASTERED" : "SECTOR CLEAR";
+        mDesc.textContent = `Solved in ${game.moves} moves (Par: ${par}). Bonus: +${bonus} pts.`;
+        btnNxt.style.display = isLast ? "none" : "inline-block";
+        modal.classList.add("show");
+      }
+    }
+
+    function moveBot(dx, dy) {
+      if (won || modal.classList.contains("show")) return;
+      const nextMoves = game.moves + 1;
+      const nx = game.player.x + dx;
+      const ny = game.player.y + dy;
+
+      if (!isPassable(nx, ny, nextMoves)) return;
+
+      undoStack.push(cloneGame(game));
+      game.player.x = nx;
+      game.player.y = ny;
+      game.moves = nextMoves;
+
+      applyMagneticEffect(nextMoves);
+      checkCapacitorAndGoal();
+      syncHUD();
+      render();
+    }
+
+    function flipPolarity() {
+      if (won || modal.classList.contains("show")) return;
+      undoStack.push(cloneGame(game));
+      game.polarity = game.polarity === "+" ? "-" : "+";
+      game.moves += 1;
+      checkCapacitorAndGoal();
+      syncHUD();
+      render();
+    }
+
+    function undo() {
+      if (won || undoStack.length === 0) return;
+      modal.classList.remove("show");
+      game = undoStack.pop();
+      syncHUD();
+      render();
+    }
+
+    function syncHUD() {
+      const chargedCount = game.caps.filter(c => c.charged).length;
+      mLvl.textContent = `${sectorIdx + 1}/${SECTORS.length}`;
+      mPol.textContent = game.polarity;
+      mPol.style.color = game.polarity === "+" ? "var(--pos)" : "var(--neg)";
+      mCap.textContent = `${chargedCount}/${game.caps.length}`;
+      mMov.textContent = `${game.moves}`;
+      mScr.textContent = `${score}`;
+    }
+
+    function render() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const rows = game.grid.length;
+      const cols = game.grid[0].length;
+
+      for (let y = 0; y < rows; y++) {
+        for (let x = 0; x < cols; x++) {
+          const px = x * SIZE;
+          const py = y * SIZE;
+          const ch = game.grid[y][x];
+
+          ctx.fillStyle = ch === "~" ? "#03050a" : "#0b1324";
+          ctx.fillRect(px, py, SIZE, SIZE);
+          ctx.strokeStyle = "#162542";
+          ctx.strokeRect(px + 0.5, py + 0.5, SIZE - 1, SIZE - 1);
+
+          if (ch === "#") {
+            ctx.fillStyle = "#1e2e4d";
+            ctx.fillRect(px + 2, py + 2, SIZE - 4, SIZE - 4);
+          } else if (ch === "+" || ch === "-") {
+            const isPos = ch === "+";
+            ctx.strokeStyle = isPos ? "#00e5ff" : "#ff4fd8";
+            ctx.lineWidth = 2;
+            ctx.strokeRect(px + 6, py + 6, SIZE - 12, SIZE - 12);
+            ctx.fillStyle = isPos ? "#00e5ff" : "#ff4fd8";
+            ctx.font = "bold 16px monospace";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(ch, px + SIZE / 2, py + SIZE / 2);
+          } else if (ch === "T") {
+            const solid = (game.moves + 1) % 2 === 0;
+            ctx.fillStyle = solid ? "rgba(167, 139, 250, 0.25)" : "rgba(167, 139, 250, 0.06)";
+            ctx.fillRect(px + 5, py + 5, SIZE - 10, SIZE - 10);
+            ctx.strokeStyle = "#a78bfa";
+            if (!solid) ctx.setLineDash([4, 4]);
+            ctx.strokeRect(px + 5, py + 5, SIZE - 10, SIZE - 10);
+            ctx.setLineDash([]);
+          } else if (ch === "L") {
+            const open = allCapsCharged();
+            ctx.fillStyle = open ? "rgba(56, 189, 248, 0.14)" : "rgba(56, 189, 248, 0.35)";
+            ctx.fillRect(px + 4, py + 4, SIZE - 8, SIZE - 8);
+            ctx.strokeStyle = "#38bdf8";
+            ctx.lineWidth = 2;
+            ctx.strokeRect(px + 4, py + 4, SIZE - 8, SIZE - 8);
+            ctx.fillStyle = "#e0f2fe";
+            ctx.font = "bold 10px monospace";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(open ? "OPEN" : "LOCK", px + SIZE / 2, py + SIZE / 2);
+          } else if (ch === "G") {
+            const ready = allCapsCharged();
+            ctx.fillStyle = ready ? "rgba(34, 197, 94, 0.32)" : "rgba(148, 163, 184, 0.16)";
+            ctx.beginPath();
+            ctx.arc(px + SIZE / 2, py + SIZE / 2, 16, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = ready ? "#4ade80" : "#64748b";
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            ctx.fillStyle = "#ffffff";
+            ctx.font = "bold 10px monospace";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText("GOAL", px + SIZE / 2, py + SIZE / 2);
+          }
+        }
+      }
+
+      // Draw Relay Capacitors
+      for (const c of game.caps) {
+        const cx = c.x * SIZE + SIZE / 2;
+        const cy = c.y * SIZE + SIZE / 2;
+        ctx.fillStyle = c.charged ? "#22c55e" : "#ffd166";
+        ctx.beginPath();
+        ctx.arc(cx, cy, 13, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#060911";
+        ctx.font = "bold 12px monospace";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(c.charged ? "✓" : c.needs, cx, cy);
+      }
+
+      // Draw Bot
+      const ppx = game.player.x * SIZE + SIZE / 2;
+      const ppy = game.player.y * SIZE + SIZE / 2;
+      const isPos = game.polarity === "+";
+      ctx.fillStyle = isPos ? "#00e5ff" : "#ff4fd8";
+      ctx.beginPath();
+      ctx.roundRect(ppx - 15, ppy - 15, 30, 30, 8);
+      ctx.fill();
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = "#05080f";
+      ctx.font = "bold 14px monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(game.polarity, ppx, ppy);
+    }
+
+    window.addEventListener("keydown", (e) => {
+      const k = e.key.toLowerCase();
+      if (["arrowup", "arrowdown", "arrowleft", "arrowright", " "].includes(k)) {
+        e.preventDefault();
+      }
+      if (k === "w" || k === "arrowup") moveBot(0, -1);
+      else if (k === "s" || k === "arrowdown") moveBot(0, 1);
+      else if (k === "a" || k === "arrowleft") moveBot(-1, 0);
+      else if (k === "d" || k === "arrowright") moveBot(1, 0);
+      else if (k === " " || k === "q") flipPolarity();
+      else if (k === "z") undo();
+      else if (k === "r") loadSector(sectorIdx);
+      else if (["1", "2", "3"].includes(k)) loadSector(Number(k) - 1);
+    });
+
+    btnRst.addEventListener("click", () => loadSector(sectorIdx));
+    btnNxt.addEventListener("click", () => loadSector(sectorIdx + 1));
+
+    loadSector(0);
+  </script>
+</body>
+  </html>
+  
